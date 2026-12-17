@@ -1,0 +1,4 @@
+[submodule "vendor/tvb"]
+	path = vendor/tvb
+	url = https://github.com/maedoc/tvb.git
+	branch = native_gui_standalone_binary

@@ -123,7 +123,11 @@ mkdir -p "$HEADERS_DIR/tvb_gui" "$HEADERS_DIR/tvb_cpp" "$HEADERS_DIR/generated"
 done)
 
 # Copy tvb_library C++ engine headers
-TVB_CPP_DIR="$REPO_ROOT/tvb_library/tvb/simulator/backend/cpp"
+if [[ -d "$GUI_DIR/vendor/tvb/tvb_library/tvb/simulator/backend/cpp" ]]; then
+  TVB_CPP_DIR="$GUI_DIR/vendor/tvb/tvb_library/tvb/simulator/backend/cpp"
+else
+  TVB_CPP_DIR="$REPO_ROOT/tvb_library/tvb/simulator/backend/cpp"
+fi
 (cd "$TVB_CPP_DIR" && find . -maxdepth 4 \( -name '*.hpp' -o -name '*.h' -o -name '*.inc' \) | while read -r rel; do
   mkdir -p "$HEADERS_DIR/tvb_cpp/$(dirname "$rel")"
   cp "$TVB_CPP_DIR/$rel" "$HEADERS_DIR/tvb_cpp/$rel"

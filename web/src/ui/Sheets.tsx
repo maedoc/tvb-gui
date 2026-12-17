@@ -1,0 +1,649 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ConnectivityRegionInfo,
+  DatatypeItem,
+  formatBytes,
+  ModelParamCatalogEntry,
+  SessionCell,
+  SessionListItem,
+  SessionSnapshot,
+  ToolParamSpec,
+  ToolSpec,
+  WorkflowSpec,
+} from '../model/tvbModels';
+
+interface SheetModalProps {
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}
+
+const SheetModal: React.FC<SheetModalProps> = ({ title, onClose, children }) => (
+  <div className="sheet-backdrop" onClick={onClose}>
+    <div className="sheet-panel" onClick={(e) => e.stopPropagation()}>
+      <div className="sheet-header">
+        <h3>{title}</h3>
+        <button type="button" className="mini-btn" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      <div className="sheet-body">{children}</div>
+    </div>
+  </div>
+);
+
+export const ToolComposerSheet: React.FC<{
+  tools: ToolSpec[];
+  workflows: WorkflowSpec[];
+  onAddCell: (toolId: string) => void;
+  onAddWorkflow: (wfId: string) => void;
+  onClose: () => void;
+}> = ({ tools, workflows, onAddCell, onAddWorkflow, onClose }) => {
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState('all');
+
+  const categories = useMemo(() => {
+    const dynamic = Array.from(new Set(tools.map((t) => t.category.toLowerCase()).filter(Boolean))).sort();
+    return ['all', 'workflows', ...dynamic];
+  }, [tools]);
+
+  const q = search.trim().toLowerCase();
+
+  const filteredWorkflows = workflows.filter(
+    (w) =>
+      (category === 'all' || category === 'workflows') &&
+      (!q || w.title.toLowerCase().includes(q) || w.description.toLowerCase().includes(q))
+  );
+
+  const filteredTools = tools.filter(
+    (t) =>
+      category !== 'workflows' &&
+      (category === 'all' || t.category.toLowerCase() === category) &&
+      (!q ||
+        t.title.toLowerCase().includes(q) ||
+        t.id.toLowerCase().includes(q) ||
+        t.description.toLowerCase().includes(q))
+  );
+
+  return (
+    <SheetModal title="Tool & Workflow Catalog" onClose={onClose}>
+      <input
+        type="search"
+        className="search-input"
+        placeholder="Search tools, models, analyzers, SBI..."
+        value={search}
+        onChange={(e) => setSearch(e.target.value)}
+        autoFocus
+      />
+      <div className="chip-row scroll-x">
+        {categories.map((c) => (
+          <button
+            key={c}
+            type="button"
+            className={`mini-chip ${category === c ? 'active' : ''}`}
+            onClick={() => setCategory(c)}
+          >
+            {c}
+          </button>
+        ))}
+      </div>
+
+      {filteredWorkflows.length > 0 && (
+        <>
+          <div className="section-label">Workflows</div>
+          <div className="card-list">
+            {filteredWorkflows.map((wf) => (
+              <button
+                key={wf.id}
+                type="button"
+                className="wf-card"
+                onClick={() => {
+                  onAddWorkflow(wf.id);
+                  onClose();
+                }}
+              >
+                <div className="wf-head">
+                  <span className="wf-title">⚡ {wf.title}</span>
+                  <span className="badge">{wf.steps.length} steps</span>
+                </div>
+                <p className="wf-desc">{wf.description}</p>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+
+      <div className="section-label">Tools ({filteredTools.length})</div>
+      <div className="card-list">
+        {filteredTools.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            className="item-card clickable"
+            onClick={() => {
+              onAddCell(t.id);
+              onClose();
+            }}
+          >
+            <div className="item-title">{t.title}</div>
+            <div className="item-meta">
+              <span className="badge">{t.category}</span>
+              <span className="mono-small">{t.id}</span>
+            </div>
+            <p className="muted-sm">{t.description}</p>
+          </button>
+        ))}
+      </div>
+    </SheetModal>
+  );
+};
+
+export const CellInspectorSheet: React.FC<{
+  cell: SessionCell;
+  spec?: ToolSpec;
+  compatibleSources: (cellId: string, port: string) => Promise<string[]>;
+  onSetParam: (key: string, val: unknown) => Promise<void>;
+  onSetBinding: (port: string, target: string) => Promise<void>;
+  onRun: () => Promise<boolean>;
+  onClose: () => void;
+}> = ({ cell, spec, compatibleSources, onSetParam, onSetBinding, onRun, onClose }) => {
+  const [compatMap, setCompatMap] = useState<Record<string, string[]>>({});
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [sliderDrafts, setSliderDrafts] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    setDrafts({});
+    setSliderDrafts({});
+  }, [cell.id]);
+
+  useEffect(() => {
+    if (!spec) return;
+    let cancelled = false;
+    const refParams = spec.params.filter((p) => p.kind === 'datatype_ref');
+    void Promise.all(
+      refParams.map(async (p) => [p.name, await compatibleSources(cell.id, p.name)] as const)
+    ).then((pairs) => {
+      if (cancelled) return;
+      const next: Record<string, string[]> = {};
+      for (const [k, list] of pairs) next[k] = list;
+      setCompatMap(next);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cell.id, spec, compatibleSources]);
+
+  const renderParam = (p: ToolParamSpec) => {
+    const val = cell.params?.[p.name] ?? p.default;
+
+    if (p.kind === 'datatype_ref') {
+      const bound = cell.input_bindings?.[p.name] ?? '';
+      const opts = compatMap[p.name] ?? [];
+      return (
+        <div key={p.name} className="param-row">
+          <label>{p.label || p.name}</label>
+          <select
+            value={bound}
+            onChange={(e) => void onSetBinding(p.name, e.target.value)}
+          >
+            <option value="">-- auto / unbound --</option>
+            {opts.map((o) => (
+              <option key={o} value={o}>
+                {o}
+              </option>
+            ))}
+          </select>
+        </div>
+      );
+    }
+
+    if (p.kind === 'bool') {
+      return (
+        <label key={p.name} className="param-check">
+          <input
+            type="checkbox"
+            checked={Boolean(val)}
+            onChange={(e) => void onSetParam(p.name, e.target.checked)}
+          />
+          <span>{p.label || p.name}</span>
+        </label>
+      );
+    }
+
+    if (p.kind === 'enum' && p.choices && p.choices.length > 0) {
+      return (
+        <div key={p.name} className="param-row">
+          <label>{p.label || p.name}</label>
+          <select
+            value={String(val ?? p.choices[0])}
+            onChange={(e) => void onSetParam(p.name, e.target.value)}
+          >
+            {p.choices.map((ch) => (
+              <option key={ch} value={ch}>
+                {ch}
+              </option>
+            ))}
+          </select>
+        </div>
+      );
+    }
+
+    if ((p.kind === 'float' || p.kind === 'int') && p.has_range) {
+      const liveVal = sliderDrafts[p.name] ?? Number(val ?? 0);
+      const commitSlider = (v: number) => {
+        if (!Number.isFinite(v)) return;
+        const nextVal = p.kind === 'int' ? Math.round(v) : v;
+        void onSetParam(p.name, nextVal);
+      };
+      return (
+        <div key={p.name} className="param-row">
+          <div className="param-label-row">
+            <label>{p.label || p.name}</label>
+            <span className="mono-small">
+              {p.kind === 'int' ? Math.round(liveVal) : liveVal.toFixed(3)}
+            </span>
+          </div>
+          <input
+            type="range"
+            min={p.min}
+            max={p.max}
+            step={p.kind === 'int' ? 1 : (p.max - p.min) / 100}
+            value={liveVal}
+            onChange={(e) => {
+              const v = p.kind === 'int' ? parseInt(e.target.value, 10) : parseFloat(e.target.value);
+              setSliderDrafts((s) => ({ ...s, [p.name]: v }));
+            }}
+            onPointerUp={(e) => commitSlider(parseFloat((e.target as HTMLInputElement).value))}
+            onBlur={(e) => commitSlider(parseFloat(e.target.value))}
+          />
+        </div>
+      );
+    }
+
+    const isObjVal = val !== null && typeof val === 'object';
+    const strVal = drafts[p.name] ?? (isObjVal ? JSON.stringify(val) : String(val ?? ''));
+    return (
+      <div key={p.name} className="param-row">
+        <label>{p.label || p.name}</label>
+        <div className="inline-edit">
+          <input
+            type="text"
+            value={strVal}
+            onChange={(e) => setDrafts((d) => ({ ...d, [p.name]: e.target.value }))}
+          />
+          <button
+            type="button"
+            className="mini-btn"
+            onClick={() => {
+              const raw = drafts[p.name] ?? strVal;
+              if (p.kind === 'float') {
+                const n = parseFloat(raw);
+                if (Number.isFinite(n)) void onSetParam(p.name, n);
+              } else if (p.kind === 'int') {
+                const n = parseInt(raw, 10);
+                if (Number.isFinite(n)) void onSetParam(p.name, n);
+              } else if (isObjVal) {
+                try {
+                  const parsed = JSON.parse(raw);
+                  if (parsed && typeof parsed === 'object') {
+                    void onSetParam(p.name, parsed);
+                  }
+                } catch {
+                  // ignore malformed JSON edit
+                }
+              } else {
+                void onSetParam(p.name, raw);
+              }
+            }}
+          >
+            Apply
+          </button>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <SheetModal title={`Cell #${cell.seq_num}: ${cell.title || cell.tool_id}`} onClose={onClose}>
+      {spec?.description && <p className="muted-sm">{spec.description}</p>}
+      <div className="sheet-actions-top">
+        <button
+          type="button"
+          className="btn primary"
+          onClick={() => {
+            void onRun();
+            onClose();
+          }}
+        >
+          Run Cell &amp; Downstream
+        </button>
+      </div>
+      <div className="param-list">{spec?.params.map(renderParam)}</div>
+      {cell.logs.length > 0 && (
+        <>
+          <div className="section-label">Execution Logs</div>
+          <pre className="log-box">{cell.logs.join('\n')}</pre>
+        </>
+      )}
+    </SheetModal>
+  );
+};
+
+export const NodeAssignerSheet: React.FC<{
+  cell: SessionCell;
+  loadRegions: (cellId: string) => Promise<ConnectivityRegionInfo[]>;
+  onSaveIndices: (indices: number[]) => Promise<void>;
+  onClose: () => void;
+}> = ({ cell, loadRegions, onSaveIndices, onClose }) => {
+  const [regions, setRegions] = useState<ConnectivityRegionInfo[]>([]);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+
+  useEffect(() => {
+    let cancelled = false;
+    void loadRegions(cell.id).then((list) => {
+      if (cancelled) return;
+      setRegions(list);
+      const initSel = list.filter((r) => r.selected).map((r) => r.idx);
+      setSelected(new Set(initSel));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cell.id, loadRegions]);
+
+  const toggle = (idx: number) => {
+    setSelected((prev) => {
+      const next = new Set(prev);
+      if (next.has(idx)) next.delete(idx);
+      else next.add(idx);
+      return next;
+    });
+  };
+
+  return (
+    <SheetModal title="Subnetwork Node Assigner" onClose={onClose}>
+      <div className="chip-row" style={{ marginBottom: '10px' }}>
+        <button
+          type="button"
+          className="mini-btn"
+          onClick={() => setSelected(new Set(regions.map((r) => r.idx)))}
+        >
+          All
+        </button>
+        <button
+          type="button"
+          className="mini-btn"
+          onClick={() =>
+            setSelected(
+              new Set(
+                regions
+                  .filter(
+                    (r) =>
+                      r.hemi.toUpperCase() === 'L' || r.label.toLowerCase().startsWith('l')
+                  )
+                  .map((r) => r.idx)
+              )
+            )
+          }
+        >
+          Left Hemi
+        </button>
+        <button
+          type="button"
+          className="mini-btn"
+          onClick={() =>
+            setSelected(
+              new Set(
+                regions
+                  .filter(
+                    (r) =>
+                      r.hemi.toUpperCase() === 'R' || r.label.toLowerCase().startsWith('r')
+                  )
+                  .map((r) => r.idx)
+              )
+            )
+          }
+        >
+          Right Hemi
+        </button>
+        <button type="button" className="mini-btn" onClick={() => setSelected(new Set())}>
+          None
+        </button>
+      </div>
+      <div className="node-grid">
+        {regions.map((r) => (
+          <button
+            key={r.idx}
+            type="button"
+            className={`node-pill ${selected.has(r.idx) ? 'active' : ''}`}
+            onClick={() => toggle(r.idx)}
+            title={r.owner ? `Assigned: ${r.owner}` : r.hemi}
+          >
+            {r.idx}: {r.label}
+            {r.owner ? ` [${r.owner}]` : ''}
+          </button>
+        ))}
+      </div>
+      <div className="sheet-actions-bottom">
+        <button
+          type="button"
+          className="btn primary"
+          onClick={() => {
+            void onSaveIndices(Array.from(selected).sort((a, b) => a - b));
+            onClose();
+          }}
+        >
+          Apply {selected.size} Region(s)
+        </button>
+      </div>
+    </SheetModal>
+  );
+};
+
+export const ModelParamEditorSheet: React.FC<{
+  cell: SessionCell;
+  loadCatalog: (modelName: string) => Promise<ModelParamCatalogEntry[]>;
+  onSaveParamsPatch: (patch: Record<string, unknown>) => Promise<void>;
+  onClose: () => void;
+}> = ({ cell, loadCatalog, onSaveParamsPatch, onClose }) => {
+  const modelName = String(cell.params?.model ?? 'Generic2dOscillator');
+  const paramKey = cell.tool_id === 'model.configure' ? 'params' : 'model_params';
+  const [entries, setEntries] = useState<ModelParamCatalogEntry[]>([]);
+  const [vals, setVals] = useState<Record<string, number>>(() => {
+    const raw = cell.params?.[paramKey];
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      return { ...(raw as Record<string, number>) };
+    }
+    if (typeof raw === 'string' && raw.trim().startsWith('{')) {
+      try {
+        return JSON.parse(raw) as Record<string, number>;
+      } catch {
+        return {};
+      }
+    }
+    return {};
+  });
+
+  useEffect(() => {
+    void loadCatalog(modelName).then(setEntries);
+  }, [modelName, loadCatalog]);
+
+  return (
+    <SheetModal title={`Neural Mass Parameters (${modelName})`} onClose={onClose}>
+      <div className="param-list">
+        {entries.map((p) => {
+          const v = vals[p.name] ?? p.default_val;
+          return (
+            <div key={p.name} className="param-row">
+              <div className="param-label-row">
+                <label>{p.label || p.name}</label>
+                <span className="mono-small">{v.toFixed(3)}</span>
+              </div>
+              <input
+                type="range"
+                min={p.lo}
+                max={p.hi}
+                step={p.step > 0 ? p.step : (p.hi - p.lo) / 100}
+                value={v}
+                onChange={(e) => setVals((prev) => ({ ...prev, [p.name]: parseFloat(e.target.value) }))}
+              />
+              {p.doc && <div className="muted-sm">{p.doc}</div>}
+            </div>
+          );
+        })}
+      </div>
+      <div className="sheet-actions-bottom">
+        <button
+          type="button"
+          className="btn primary"
+          onClick={() => {
+            void onSaveParamsPatch({ [paramKey]: vals });
+            onClose();
+          }}
+        >
+          Apply Parameters
+        </button>
+      </div>
+    </SheetModal>
+  );
+};
+
+export const SessionsSheet: React.FC<{
+  sessions: SessionListItem[];
+  activeSessionId?: string;
+  onNewSession: (title: string) => Promise<void>;
+  onLoadSession: (id: string) => Promise<void>;
+  onClose: () => void;
+}> = ({ sessions, activeSessionId, onNewSession, onLoadSession, onClose }) => {
+  const [title, setTitle] = useState('');
+  return (
+    <SheetModal title="Saved Sessions" onClose={onClose}>
+      <form
+        className="inline-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void onNewSession(title.trim() || 'Untitled Session').then(onClose);
+        }}
+      >
+        <input
+          type="text"
+          placeholder="New session title..."
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+        />
+        <button type="submit" className="btn primary">
+          + New
+        </button>
+      </form>
+      <div className="card-list">
+        {sessions.map((s) => (
+          <button
+            key={s.id}
+            type="button"
+            className={`item-card clickable ${s.id === activeSessionId ? 'active-border' : ''}`}
+            onClick={() => {
+              void onLoadSession(s.id).then(onClose);
+            }}
+          >
+            <div className="item-title">{s.title}</div>
+            <div className="item-meta">
+              <span className="badge">{s.active_branch}</span>
+              <span>{s.updated_at}</span>
+            </div>
+          </button>
+        ))}
+      </div>
+    </SheetModal>
+  );
+};
+
+export const ProjectLibrarySheet: React.FC<{
+  items: DatatypeItem[];
+  onSpawnToolForDatatype: (dt: DatatypeItem) => Promise<void>;
+  onClose: () => void;
+}> = ({ items, onSpawnToolForDatatype, onClose }) => (
+  <SheetModal title="Project Datatype Library" onClose={onClose}>
+    <div className="card-list">
+      {items.length === 0 ? (
+        <p className="muted">No datatypes saved in this project yet.</p>
+      ) : (
+        items.map((d) => (
+          <div key={d.gid} className="item-card">
+            <div className="item-title">{d.title}</div>
+            <div className="item-meta">
+              <span className="badge">{d.type}</span>
+              <span>{d.shape_summary}</span>
+              <span>{formatBytes(d.disk_size)}</span>
+            </div>
+            <div className="item-actions">
+              <button
+                type="button"
+                className="btn-inline primary"
+                onClick={() => {
+                  void onSpawnToolForDatatype(d).then(onClose);
+                }}
+              >
+                Open in Session
+              </button>
+            </div>
+          </div>
+        ))
+      )}
+    </div>
+  </SheetModal>
+);
+
+export const PolicySheet: React.FC<{
+  session: SessionSnapshot;
+  onUpdate: (enabled: boolean, thresholdMs: number, alwaysAll: boolean) => Promise<void>;
+  onClose: () => void;
+}> = ({ session, onUpdate, onClose }) => {
+  const [enabled, setEnabled] = useState(session.policy.enabled);
+  const [thresholdMs, setThresholdMs] = useState(session.policy.threshold_ms);
+  const [alwaysAll, setAlwaysAll] = useState(session.policy.always_rerun_all);
+  return (
+    <SheetModal title="Auto-Rerun Reactivity Policy" onClose={onClose}>
+      <label className="param-check">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(e) => setEnabled(e.target.checked)}
+        />
+        <span>Auto-rerun downstream fast cells when edited</span>
+      </label>
+      <div className="param-row" style={{ marginTop: '10px' }}>
+        <div className="param-label-row">
+          <label>Auto-rerun threshold (ms)</label>
+          <span className="mono-small">{Math.round(thresholdMs)} ms</span>
+        </div>
+        <input
+          type="range"
+          min={100}
+          max={5000}
+          step={100}
+          value={thresholdMs}
+          onChange={(e) => setThresholdMs(Number(e.target.value))}
+        />
+      </div>
+      <label className="param-check" style={{ marginTop: '10px' }}>
+        <input
+          type="checkbox"
+          checked={alwaysAll}
+          onChange={(e) => setAlwaysAll(e.target.checked)}
+        />
+        <span>Always rerun heavy queued cells automatically</span>
+      </label>
+      <div className="sheet-actions-bottom">
+        <button
+          type="button"
+          className="btn primary"
+          onClick={() => {
+            void onUpdate(enabled, thresholdMs, alwaysAll).then(onClose);
+          }}
+        >
+          Save Policy
+        </button>
+      </div>
+    </SheetModal>
+  );
+};
