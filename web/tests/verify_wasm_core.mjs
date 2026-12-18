@@ -65,7 +65,14 @@ try {
   const autoCell = snap.cells.find((c) => c.id === cAuto);
   assert.equal(autoCell?.state, 'clean', `dyn.continue_1d state should be clean, got ${autoCell?.state}: ${autoCell?.error}`);
   assert.ok((autoCell.scenes?.length ?? 0) >= 1, 'AUTO-2000 continuation must produce at least 1 plot scene');
-  console.log(`[ok] AUTO-2000 1D continuation (${(performance.now() - tAuto0).toFixed(0)} ms, ${autoCell.scenes.length} scene(s))`);
+  // Switching model away from MontbrioPazoRoxin must auto-update param_name & bounds cleanly
+  Module.sessionSetCellParam(handle, cAuto, 'model', JSON.stringify('Generic2dOscillator'));
+  pumpUntilIdle(handle);
+  snap = JSON.parse(Module.sessionSnapshotJson(handle));
+  const switchedAuto = snap.cells.find((c) => c.id === cAuto);
+  assert.equal(switchedAuto?.state, 'clean', `dyn.continue_1d after switching to Generic2dOscillator failed: ${switchedAuto?.error}`);
+  assert.notEqual(switchedAuto?.params?.param_name, 'eta', 'param_name must switch off stale eta');
+  console.log(`[ok] AUTO-2000 1D continuation + model switch to ${switchedAuto.params.model} (${switchedAuto.params.param_name}) (${(performance.now() - tAuto0).toFixed(0)} ms)`);
 
   // 4. Synthetic connectivity + mosaic config + simulation + connectivityRegionsForCell
   const cConn = Module.sessionAddCell(

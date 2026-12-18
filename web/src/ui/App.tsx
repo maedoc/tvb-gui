@@ -288,6 +288,7 @@ export const App: React.FC = () => {
           cell={inspectedCell}
           spec={store.toolsById.get(inspectedCell.tool_id)}
           compatibleSources={store.actions.compatibleSources}
+          loadModelCatalog={store.actions.modelCatalogParams}
           onSetParam={(k, v) => store.actions.setCellParam(inspectedCell.id, k, v)}
           onSetBinding={(port, tgt) => store.actions.setCellBinding(inspectedCell.id, port, tgt)}
           onRun={() => store.actions.runCell(inspectedCell.id, true)}

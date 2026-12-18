@@ -142,19 +142,41 @@ export const CellInspectorSheet: React.FC<{
   cell: SessionCell;
   spec?: ToolSpec;
   compatibleSources: (cellId: string, port: string) => Promise<string[]>;
+  loadModelCatalog: (modelName: string) => Promise<ModelParamCatalogEntry[]>;
   onSetParam: (key: string, val: unknown) => Promise<void>;
   onSetBinding: (port: string, target: string) => Promise<void>;
   onRun: () => Promise<boolean>;
   onClose: () => void;
-}> = ({ cell, spec, compatibleSources, onSetParam, onSetBinding, onRun, onClose }) => {
+}> = ({ cell, spec, compatibleSources, loadModelCatalog, onSetParam, onSetBinding, onRun, onClose }) => {
   const [compatMap, setCompatMap] = useState<Record<string, string[]>>({});
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [sliderDrafts, setSliderDrafts] = useState<Record<string, number>>({});
+  const [modelCatalog, setModelCatalog] = useState<ModelParamCatalogEntry[]>([]);
+
+  const activeModel =
+    (cell.params?.inherit_mosaic !== false &&
+      typeof cell.payload?.model === 'string' &&
+      cell.payload.model) ||
+    (typeof cell.params?.model === 'string' && cell.params.model) ||
+    'MontbrioPazoRoxin';
+
+  const hasModelParam = Boolean(spec?.params.some((p) => p.kind === 'model_param'));
 
   useEffect(() => {
     setDrafts({});
     setSliderDrafts({});
   }, [cell.id]);
+
+  useEffect(() => {
+    if (!hasModelParam) return;
+    let cancelled = false;
+    void loadModelCatalog(activeModel).then((list) => {
+      if (!cancelled) setModelCatalog(list);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasModelParam, activeModel, loadModelCatalog]);
 
   useEffect(() => {
     if (!spec) return;
@@ -211,11 +233,12 @@ export const CellInspectorSheet: React.FC<{
     }
 
     if (p.kind === 'enum' && p.choices && p.choices.length > 0) {
+      const selected = p.name === 'model' ? activeModel : String(val ?? p.choices[0]);
       return (
         <div key={p.name} className="param-row">
           <label>{p.label || p.name}</label>
           <select
-            value={String(val ?? p.choices[0])}
+            value={selected}
             onChange={(e) => void onSetParam(p.name, e.target.value)}
           >
             {p.choices.map((ch) => (
@@ -223,6 +246,28 @@ export const CellInspectorSheet: React.FC<{
                 {ch}
               </option>
             ))}
+          </select>
+        </div>
+      );
+    }
+
+    if (p.kind === 'model_param' && modelCatalog.length > 0) {
+      const curName = String(val ?? modelCatalog[0].name);
+      return (
+        <div key={p.name} className="param-row">
+          <label>{p.label || p.name}</label>
+          <select
+            value={curName}
+            onChange={(e) => void onSetParam(p.name, e.target.value)}
+          >
+            {modelCatalog.map((mp) => (
+              <option key={mp.name} value={mp.name}>
+                {mp.name} — {mp.label}
+              </option>
+            ))}
+            {!modelCatalog.some((mp) => mp.name === curName) && (
+              <option value={curName}>{curName}</option>
+            )}
           </select>
         </div>
       );
@@ -446,8 +491,12 @@ export const ModelParamEditorSheet: React.FC<{
   onSaveParamsPatch: (patch: Record<string, unknown>) => Promise<void>;
   onClose: () => void;
 }> = ({ cell, loadCatalog, onSaveParamsPatch, onClose }) => {
-  const modelName = String(cell.params?.model ?? 'Generic2dOscillator');
-  const paramKey = cell.tool_id === 'model.configure' ? 'params' : 'model_params';
+  const modelName =
+    (cell.params?.inherit_mosaic !== false &&
+      typeof cell.payload?.model === 'string' &&
+      cell.payload.model) ||
+    String(cell.params?.model ?? 'Generic2dOscillator');
+  const paramKey = cell.tool_id === 'mosaic.add_subnetwork' ? 'model_params' : 'params';
   const [entries, setEntries] = useState<ModelParamCatalogEntry[]>([]);
   const [vals, setVals] = useState<Record<string, number>>(() => {
     const raw = cell.params?.[paramKey];

@@ -87,6 +87,7 @@ export const SessionFeedView: React.FC<SessionFeedViewProps> = ({
   onRemoveCell,
   onForkBranch,
   onSwitchBranch,
+  onSetCellParam,
   onSuggestNext,
   onInspectCell,
   onOpenToolComposer,
@@ -257,7 +258,16 @@ export const SessionFeedView: React.FC<SessionFeedViewProps> = ({
                 cell.tool_id === 'data.create_synthetic_kit' ||
                 cell.output_types.some((t) => t.includes('TimeSeries') || t === 'Connectivity'));
             const brainGids = showBrain ? resolveBrainGids(cell) : null;
-            const paramKeys = Object.entries(cell.params || {}).slice(0, 4);
+            const modelParamSpec = spec?.params.find((p) => p.name === 'model' && p.kind === 'enum' && p.choices?.length);
+            const activeModel =
+              (cell.params?.inherit_mosaic !== false &&
+                typeof cell.payload?.model === 'string' &&
+                cell.payload.model) ||
+              (typeof cell.params?.model === 'string' && cell.params.model) ||
+              (typeof modelParamSpec?.default === 'string' ? modelParamSpec.default : '');
+            const paramKeys = Object.entries(cell.params || {})
+              .filter(([k]) => k !== 'model' && k !== 'dyn_range' && k !== 'mosaic_gid' && k !== 'inherit_mosaic' && k !== 'params' && k !== 'model_params')
+              .slice(0, 4);
 
             return (
               <article key={cell.id} className={`cell-card state-${cell.state}`}>
@@ -293,6 +303,23 @@ export const SessionFeedView: React.FC<SessionFeedViewProps> = ({
                         style={{ width: `${Math.round(liveProgress.progress01 * 100)}%` }}
                       />
                     </div>
+                  </div>
+                )}
+
+                {modelParamSpec && modelParamSpec.choices && (
+                  <div className="inline-model-row">
+                    <span className="muted-sm">Model:</span>
+                    <select
+                      className="inline-model-select"
+                      value={activeModel}
+                      onChange={(e) => void onSetCellParam(cell.id, 'model', e.target.value)}
+                    >
+                      {modelParamSpec.choices.map((ch) => (
+                        <option key={ch} value={ch}>
+                          {ch}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 )}
 
@@ -371,7 +398,8 @@ export const SessionFeedView: React.FC<SessionFeedViewProps> = ({
                       Nodes
                     </button>
                   )}
-                  {(cell.tool_id === 'model.configure' ||
+                  {(cell.tool_id.startsWith('dyn.') ||
+                    cell.tool_id === 'model.configure' ||
                     cell.tool_id === 'mosaic.add_subnetwork') && (
                     <button
                       type="button"
