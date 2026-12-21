@@ -268,6 +268,16 @@ export interface ModelParamCatalogEntry {
   doc: string;
 }
 
+export interface SweepParamEntry {
+  key: string;
+  label: string;
+  category: string;
+  description: string;
+  default_val: number;
+  lo: number;
+  hi: number;
+}
+
 export interface ConnectivityRegionInfo {
   idx: number;
   label: string;

@@ -7,6 +7,7 @@ import {
   SessionCell,
   SessionListItem,
   SessionSnapshot,
+  SweepParamEntry,
   ToolParamSpec,
   ToolSpec,
   WorkflowSpec,
@@ -606,41 +607,207 @@ export const SessionsSheet: React.FC<{
   );
 };
 
+export const ParamSpacePickerSheet: React.FC<{
+  cell: SessionCell;
+  axisIndex: 0 | 1;
+  loadSweepParams: (cellId: string) => Promise<SweepParamEntry[]>;
+  onSelect: (patch: Record<string, unknown>) => Promise<void>;
+  onClose: () => void;
+}> = ({ cell, axisIndex, loadSweepParams, onSelect, onClose }) => {
+  const [query, setQuery] = useState('');
+  const [entries, setEntries] = useState<SweepParamEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    void loadSweepParams(cell.id).then((list) => {
+      if (!cancelled) {
+        setEntries(list);
+        setLoading(false);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [cell.id, loadSweepParams]);
+
+  const q = query.trim().toLowerCase();
+  const filtered = entries.filter(
+    (e) =>
+      !q ||
+      e.key.toLowerCase().includes(q) ||
+      e.label.toLowerCase().includes(q) ||
+      e.category.toLowerCase().includes(q) ||
+      e.description.toLowerCase().includes(q)
+  );
+
+  const keyField = axisIndex === 0 ? 'axis0_key' : 'axis1_key';
+  const loField = axisIndex === 0 ? 'axis0_lo' : 'axis1_lo';
+  const hiField = axisIndex === 0 ? 'axis0_hi' : 'axis1_hi';
+  const currentKey = String(cell.params?.[keyField] ?? '');
+
+  return (
+    <SheetModal title={`Pick Sweep Axis ${axisIndex} Parameter`} onClose={onClose}>
+      <input
+        type="search"
+        className="search-input"
+        placeholder="Fuzzy search sweep parameters (e.g. G, speed, eta, tau)..."
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+        autoFocus
+      />
+      <div className="card-list">
+        {axisIndex === 1 && (
+          <button
+            type="button"
+            className={`item-card clickable ${!currentKey || currentKey === 'none' ? 'active-border' : ''}`}
+            onClick={() => {
+              void onSelect({ [keyField]: 'none' });
+              onClose();
+            }}
+          >
+            <div className="item-title">(none — 1D sweep)</div>
+            <div className="muted-sm">Disable second axis for a 1D parameter sweep</div>
+          </button>
+        )}
+        {loading ? (
+          <p className="muted">Loading sweep parameters from mosaic...</p>
+        ) : filtered.length === 0 ? (
+          <p className="muted">No matching parameters. Bind a MosaicConfig upstream first.</p>
+        ) : (
+          filtered.map((p) => (
+            <button
+              key={p.key}
+              type="button"
+              className={`item-card clickable ${p.key === currentKey ? 'active-border' : ''}`}
+              onClick={() => {
+                void onSelect({
+                  [keyField]: p.key,
+                  [loField]: p.lo,
+                  [hiField]: p.hi,
+                });
+                onClose();
+              }}
+            >
+              <div className="item-title">
+                {p.key}{' '}
+                <span className="badge">{p.category}</span>
+              </div>
+              <div className="item-meta">
+                <span>default {p.default_val.toFixed(3)}</span>
+                <span>range [{p.lo.toFixed(3)}, {p.hi.toFixed(3)}]</span>
+              </div>
+              {p.description && <div className="muted-sm">{p.description}</div>}
+            </button>
+          ))
+        )}
+      </div>
+    </SheetModal>
+  );
+};
+
 export const ProjectLibrarySheet: React.FC<{
   items: DatatypeItem[];
   onSpawnToolForDatatype: (dt: DatatypeItem) => Promise<void>;
   onClose: () => void;
-}> = ({ items, onSpawnToolForDatatype, onClose }) => (
-  <SheetModal title="Project Datatype Library" onClose={onClose}>
-    <div className="card-list">
-      {items.length === 0 ? (
-        <p className="muted">No datatypes saved in this project yet.</p>
-      ) : (
-        items.map((d) => (
-          <div key={d.gid} className="item-card">
-            <div className="item-title">{d.title}</div>
-            <div className="item-meta">
-              <span className="badge">{d.type}</span>
-              <span>{d.shape_summary}</span>
-              <span>{formatBytes(d.disk_size)}</span>
+}> = ({ items, onSpawnToolForDatatype, onClose }) => {
+  const [query, setQuery] = useState('');
+  const [category, setCategory] = useState('All');
+  const categories = ['All', 'Regimes', 'Connectomes', 'Mosaics', 'TimeSeries', 'Analyses', 'Sweeps', 'Posteriors'];
+
+  const filtered = useMemo(() => {
+    const catItems = items.filter((d) => {
+      const t = d.type || d.type_name || '';
+      switch (category) {
+        case 'Regimes':
+          return t.includes('Regime') || t.includes('DynamicsRange');
+        case 'Connectomes':
+          return t.includes('Connectivity') || t.includes('Surface') || t.includes('RegionMapping');
+        case 'Mosaics':
+          return t.includes('Mosaic');
+        case 'TimeSeries':
+          return t.includes('TimeSeries');
+        case 'Analyses':
+          return (
+            t.includes('Correlation') ||
+            t.includes('Fourier') ||
+            t.includes('Entropy') ||
+            t.includes('Coherence') ||
+            t.includes('Wavelet') ||
+            t.includes('Principal') ||
+            t.includes('Graph') ||
+            t.includes('Fcd')
+          );
+        case 'Sweeps':
+          return t.includes('Sweep') || t.includes('Pse');
+        case 'Posteriors':
+          return t.includes('Posterior') || t.includes('Calibration') || t.includes('Bank');
+        default:
+          return true;
+      }
+    });
+    const q = query.trim().toLowerCase();
+    if (!q) return catItems;
+    return catItems.filter(
+      (d) =>
+        (d.title || '').toLowerCase().includes(q) ||
+        (d.type || '').toLowerCase().includes(q) ||
+        (d.gid || '').toLowerCase().includes(q)
+    );
+  }, [items, query, category]);
+
+  return (
+    <SheetModal title={`Project Datatype Library (${items.length})`} onClose={onClose}>
+      <input
+        type="search"
+        className="search-input"
+        placeholder="Search datatypes across sessions..."
+        value={query}
+        onChange={(e) => setQuery(e.target.value)}
+      />
+      <div className="chip-row scroll-x">
+        {categories.map((c) => (
+          <button
+            key={c}
+            type="button"
+            className={`mini-chip ${category === c ? 'active' : ''}`}
+            onClick={() => setCategory(c)}
+          >
+            {c}
+          </button>
+        ))}
+      </div>
+      <div className="card-list">
+        {filtered.length === 0 ? (
+          <p className="muted">No matching datatypes saved in this project.</p>
+        ) : (
+          filtered.map((d) => (
+            <div key={d.gid} className="item-card">
+              <div className="item-title">{d.title}</div>
+              <div className="item-meta">
+                <span className="badge">{d.type}</span>
+                <span>{d.shape_summary}</span>
+                <span>{formatBytes(d.disk_size)}</span>
+              </div>
+              <div className="item-actions">
+                <button
+                  type="button"
+                  className="btn-inline primary"
+                  onClick={() => {
+                    void onSpawnToolForDatatype(d).then(onClose);
+                  }}
+                >
+                  Open in Session
+                </button>
+              </div>
             </div>
-            <div className="item-actions">
-              <button
-                type="button"
-                className="btn-inline primary"
-                onClick={() => {
-                  void onSpawnToolForDatatype(d).then(onClose);
-                }}
-              >
-                Open in Session
-              </button>
-            </div>
-          </div>
-        ))
-      )}
-    </div>
-  </SheetModal>
-);
+          ))
+        )}
+      </div>
+    </SheetModal>
+  );
+};
 
 export const PolicySheet: React.FC<{
   session: SessionSnapshot;

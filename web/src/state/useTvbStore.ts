@@ -12,6 +12,7 @@ import {
   SessionListItem,
   SessionSnapshot,
   SuggestedItem,
+  SweepParamEntry,
   ToolSpec,
   WorkflowSpec,
 } from '../model/tvbModels';
@@ -396,6 +397,10 @@ export function useTvbStore() {
     },
     connectivityRegionsForCell: async (cellId: string): Promise<ConnectivityRegionInfo[]> => {
       const str = await callWorker<string>('connectivityRegionsJsonForCell', [cellId]);
+      return JSON.parse(str);
+    },
+    availableSweepParams: async (cellId: string): Promise<SweepParamEntry[]> => {
+      const str = await callWorker<string>('sessionAvailableSweepParamsJson', [cellId]);
       return JSON.parse(str);
     },
     defaultToolForDatatype: async (typeName: string): Promise<{ tool_id: string; port_name: string } | null> => {

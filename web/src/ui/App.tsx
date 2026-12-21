@@ -8,6 +8,7 @@ import {
   CellInspectorSheet,
   ModelParamEditorSheet,
   NodeAssignerSheet,
+  ParamSpacePickerSheet,
   PolicySheet,
   ProjectLibrarySheet,
   SessionsSheet,
@@ -22,6 +23,7 @@ export const App: React.FC = () => {
   const [showPolicy, setShowPolicy] = useState(false);
   const [nodeAssignerCellId, setNodeAssignerCellId] = useState<string | null>(null);
   const [modelEditorCellId, setModelEditorCellId] = useState<string | null>(null);
+  const [paramSpaceTarget, setParamSpaceTarget] = useState<{ cellId: string; axisIndex: 0 | 1 } | null>(null);
 
   const cellsById = useMemo(() => {
     const m = new Map<string, NonNullable<typeof store.session>['cells'][number]>();
@@ -32,6 +34,7 @@ export const App: React.FC = () => {
   const inspectedCell = store.selectedCellId ? cellsById.get(store.selectedCellId) ?? null : null;
   const nodeAssignerCell = nodeAssignerCellId ? cellsById.get(nodeAssignerCellId) ?? null : null;
   const modelEditorCell = modelEditorCellId ? cellsById.get(modelEditorCellId) ?? null : null;
+  const paramSpaceCell = paramSpaceTarget ? cellsById.get(paramSpaceTarget.cellId) ?? null : null;
 
   const activeCellIds = store.session?.active_branch_cell_ids;
   const tailCellId =
@@ -180,6 +183,7 @@ export const App: React.FC = () => {
               onOpenToolComposer={() => setShowComposer(true)}
               onOpenNodeAssigner={(id) => setNodeAssignerCellId(id)}
               onOpenModelEditor={(id) => setModelEditorCellId(id)}
+              onOpenParamSpace={(id, axisIndex) => setParamSpaceTarget({ cellId: id, axisIndex })}
               onUploadIntoCell={async (cid, file) => {
                 const res = await store.actions.importFile(file, cid);
                 if (!res.ok) store.pushToast(2, 'Import Failed', res.error || res.message || 'Error');
@@ -313,6 +317,16 @@ export const App: React.FC = () => {
           loadCatalog={store.actions.modelCatalogParams}
           onSaveParamsPatch={(patch) => store.actions.setCellParams(modelEditorCell.id, patch)}
           onClose={() => setModelEditorCellId(null)}
+        />
+      )}
+
+      {paramSpaceCell && paramSpaceTarget && (
+        <ParamSpacePickerSheet
+          cell={paramSpaceCell}
+          axisIndex={paramSpaceTarget.axisIndex}
+          loadSweepParams={store.actions.availableSweepParams}
+          onSelect={(patch) => store.actions.setCellParams(paramSpaceCell.id, patch)}
+          onClose={() => setParamSpaceTarget(null)}
         />
       )}
 

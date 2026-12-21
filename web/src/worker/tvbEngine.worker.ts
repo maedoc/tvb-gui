@@ -39,6 +39,7 @@ interface EmbindModule {
   setSessionTitle(handle: number, title: string): void;
   renameBranch(handle: number, branchId: string, newName: string): boolean;
   connectivityRegionsJsonForCell(handle: number, cellId: string): string;
+  sessionAvailableSweepParamsJson(handle: number, cellId: string): string;
   defaultToolForDatatypeJson(typeName: string): string;
   modelCatalogParamsJson(modelName: string): string;
   projectLibraryJson(handle: number): string;
@@ -409,6 +410,9 @@ self.onmessage = async (ev: MessageEvent<{ id: number; method: string; args?: un
         break;
       case 'connectivityRegionsJsonForCell':
         result = Module.connectivityRegionsJsonForCell(handle, String(args[0] ?? ''));
+        break;
+      case 'sessionAvailableSweepParamsJson':
+        result = Module.sessionAvailableSweepParamsJson(handle, String(args[0] ?? ''));
         break;
       case 'defaultToolForDatatypeJson':
         result = Module.defaultToolForDatatypeJson(String(args[0] ?? ''));

@@ -643,6 +643,94 @@ std::string wasm_connectivity_regions_json_for_cell(double handle_d, const std::
   return json_dump_safe(ctx->session->connectivity_regions_for_cell(cell_id));
 }
 
+std::string wasm_session_available_sweep_params_json(double handle_d, const std::string& cell_id) {
+  auto ctx = acquire_ctx(handle_d);
+  if (!ctx || !ctx->session) return "[]";
+  std::lock_guard<std::recursive_mutex> lk(ctx->session_mtx);
+
+  auto append_from_json_arr = [](const json& arr, json& out) {
+    for (const auto& item : arr) {
+      if (!item.is_object()) continue;
+      const std::string key = item.value("key", "");
+      if (key.empty()) continue;
+      const double def_val = item.value("default", item.value("default_val", 0.0));
+      const double lo = item.value("lo", item.value("min", def_val - 1.0));
+      const double hi = item.value("hi", item.value("max", def_val + 1.0));
+      out.push_back({
+          {"key", key},
+          {"label", item.value("label", key)},
+          {"category", item.value("category", "model")},
+          {"description", item.value("description", "")},
+          {"default_val", def_val},
+          {"lo", lo},
+          {"hi", hi},
+      });
+    }
+  };
+
+  json out = json::array();
+  const auto* cell = ctx->session->find_cell(cell_id);
+  if (cell && cell->payload.is_object() && cell->payload.contains("available_params") &&
+      cell->payload["available_params"].is_array() && !cell->payload["available_params"].empty()) {
+    append_from_json_arr(cell->payload["available_params"], out);
+    return json_dump_safe(out);
+  }
+
+  std::string mos_gid;
+  if (cell) {
+    auto bit = cell->input_bindings.find("mosaic_gid");
+    if (bit != cell->input_bindings.end()) {
+      const std::string& tgt = bit->second;
+      if (tgt.rfind("cell:", 0) == 0) {
+        if (const auto* src = ctx->session->find_cell(tgt.substr(5))) {
+          if (src->payload.is_object() && src->payload.contains("available_params") &&
+              src->payload["available_params"].is_array() && !src->payload["available_params"].empty()) {
+            append_from_json_arr(src->payload["available_params"], out);
+            return json_dump_safe(out);
+          }
+          if (!src->output_gids.empty()) mos_gid = src->output_gids.front();
+        }
+      } else if (tgt.rfind("gid:", 0) == 0) {
+        mos_gid = tgt.substr(4);
+      }
+    }
+  }
+
+  if (mos_gid.empty() && ctx->dao) {
+    auto recs = ctx->dao->list_datatypes(ctx->active_project_id, "");
+    for (auto it = recs.rbegin(); it != recs.rend(); ++it) {
+      if (tvb::workbench::datatype_matches_filter(it->type, "MosaicNetwork") ||
+          tvb::workbench::datatype_matches_filter(it->type, "MosaicConfig")) {
+        mos_gid = it->gid;
+        break;
+      }
+    }
+  }
+
+  if (!mos_gid.empty() && ctx->dao) {
+    if (auto mos = ctx->dao->load_mosaic(mos_gid)) {
+      for (const auto& sp : mos->available_sweep_params()) {
+        std::string cat = "model";
+        if (sp.key.rfind("coupling", 0) == 0 || sp.key.rfind("proj", 0) == 0 || sp.key == "conduction_speed") {
+          cat = "coupling";
+        } else if (sp.key.rfind("noise", 0) == 0) {
+          cat = "noise";
+        }
+        out.push_back({
+            {"key", sp.key},
+            {"label", sp.key},
+            {"category", cat},
+            {"description", sp.description},
+            {"default_val", sp.default_val},
+            {"lo", sp.domain.lo},
+            {"hi", sp.domain.hi},
+        });
+      }
+    }
+  }
+  return json_dump_safe(out);
+}
+
 std::string wasm_default_tool_for_datatype_json(const std::string& type_name) {
   const auto spawn = tvb::workbench::SessionDAG::default_tool_for_datatype(type_name);
   if (!spawn) return "";
@@ -1520,6 +1608,7 @@ EMSCRIPTEN_BINDINGS(tvb_studio_wasm) {
   emscripten::function("renameBranch", &wasm_rename_branch);
 
   emscripten::function("connectivityRegionsJsonForCell", &wasm_connectivity_regions_json_for_cell);
+  emscripten::function("sessionAvailableSweepParamsJson", &wasm_session_available_sweep_params_json);
   emscripten::function("defaultToolForDatatypeJson", &wasm_default_tool_for_datatype_json);
   emscripten::function("modelCatalogParamsJson", &wasm_model_catalog_params_json);
   emscripten::function("projectLibraryJson", &wasm_project_library_json);

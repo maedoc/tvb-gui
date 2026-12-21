@@ -36,8 +36,8 @@ try {
   // 1. Catalog & Workbench Tools/Workflows
   const tools = JSON.parse(Module.workbenchToolsJson(handle));
   const workflows = JSON.parse(Module.workbenchWorkflowsJson(handle));
-  assert.ok(Array.isArray(tools) && tools.length >= 25, `Expected >=25 tools, got ${tools.length}`);
-  assert.ok(Array.isArray(workflows) && workflows.length >= 3, `Expected >=3 workflows, got ${workflows.length}`);
+  assert.equal(tools.length, 39, `Expected 39 tools, got ${tools.length}`);
+  assert.equal(workflows.length, 9, `Expected 9 workflows, got ${workflows.length}`);
   console.log(`[ok] Workbench loaded: ${tools.length} tools, ${workflows.length} workflows`);
 
   // 2. Fuzzy suggestions & datatype default tool helper
@@ -114,7 +114,47 @@ try {
   const simCell = snap.cells.find((c) => c.id === cSim);
   assert.equal(simCell?.state, 'clean', `sim.run_mosaic should be clean, got ${simCell?.state}: ${simCell?.error}`);
   assert.ok((simCell.output_gids?.length ?? 0) >= 1, 'sim.run_mosaic must create output TimeSeries GID');
-  console.log(`[ok] Mosaic simulation + region inspection verified (${simCell.output_gids.length} outputs)`);
+
+  // Verify sessionAvailableSweepParamsJson (Web ParamSpacePickerSheet parity)
+  const sweepParams = JSON.parse(Module.sessionAvailableSweepParamsJson(handle, cMos));
+  assert.ok(Array.isArray(sweepParams) && sweepParams.length > 0, 'sessionAvailableSweepParamsJson must return non-empty array');
+  assert.ok(sweepParams.some((p) => p.key === 's0.intra.a'), 'sweepParams should include s0.intra.a');
+
+  // Verify P0-P2 notebook-gap tools in WASM (kuramoto, complexity, geodesic_coupling, bayesian_posterior)
+  const cKur = Module.sessionAddCell(handle, 'analyze.run', JSON.stringify({ kind: 'kuramoto' }), cSim, false);
+  const cCplx = Module.sessionAddCell(handle, 'analyze.run', JSON.stringify({ kind: 'complexity' }), cSim, false);
+  const cGeo = Module.sessionAddCell(handle, 'surface.geodesic_coupling', JSON.stringify({ max_distance_mm: 50.0, kernel_kind: 'MexicanHat' }), '', false);
+  const cBayes = Module.sessionAddCell(
+    handle,
+    'fit.bayesian_posterior',
+    JSON.stringify({
+      model: 'Generic2dOscillator',
+      method: 'Laplace',
+      target_kind: 'trajectory',
+      param0_key: 'model.a',
+      param1_key: 'coupling_scale',
+      prior_sigma: 1.5,
+      n_draws: 30,
+      max_iters: 15,
+      n_nodes: 4,
+      n_steps: 30,
+      seed: 42,
+    }),
+    '',
+    false
+  );
+  Module.sessionRunCell(handle, cKur, false, false);
+  Module.sessionRunCell(handle, cCplx, false, false);
+  Module.sessionRunCell(handle, cGeo, false, false);
+  Module.sessionRunCell(handle, cBayes, false, false);
+  pumpUntilIdle(handle);
+  snap = JSON.parse(Module.sessionSnapshotJson(handle));
+  for (const [cid, label] of [[cKur, 'kuramoto'], [cCplx, 'complexity'], [cGeo, 'geodesic_coupling'], [cBayes, 'fit.bayesian_posterior']]) {
+    const cell = snap.cells.find((c) => c.id === cid);
+    assert.equal(cell?.state, 'clean', `${label} should be clean in WASM, got ${cell?.state}: ${cell?.error}`);
+    assert.ok((cell?.scenes?.length ?? 0) >= 1, `${label} must emit >=1 Plot2DScene`);
+  }
+  console.log(`[ok] Mosaic simulation + sweepParams (${sweepParams.length}) + P0-P2 tools (kuramoto/complexity/geodesic/Laplace) verified`);
 
   // 5. Full SBI Pipeline
   const tSbi0 = performance.now();

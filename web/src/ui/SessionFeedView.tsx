@@ -30,6 +30,7 @@ interface SessionFeedViewProps {
   onOpenToolComposer: () => void;
   onOpenNodeAssigner: (cellId: string) => void;
   onOpenModelEditor: (cellId: string) => void;
+  onOpenParamSpace: (cellId: string, axisIndex: 0 | 1) => void;
   onUploadIntoCell: (cellId: string, file: File) => Promise<void>;
   buildBrainMesh: (opts: {
     cellId: string;
@@ -93,6 +94,7 @@ export const SessionFeedView: React.FC<SessionFeedViewProps> = ({
   onOpenToolComposer,
   onOpenNodeAssigner,
   onOpenModelEditor,
+  onOpenParamSpace,
   onUploadIntoCell,
   buildBrainMesh,
   updateBrainMeshColors,
@@ -408,6 +410,24 @@ export const SessionFeedView: React.FC<SessionFeedViewProps> = ({
                     >
                       Model Params
                     </button>
+                  )}
+                  {cell.tool_id === 'param.space' && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn-inline"
+                        onClick={() => onOpenParamSpace(cell.id, 0)}
+                      >
+                        Pick Axis 0…
+                      </button>
+                      <button
+                        type="button"
+                        className="btn-inline"
+                        onClick={() => onOpenParamSpace(cell.id, 1)}
+                      >
+                        Pick Axis 1…
+                      </button>
+                    </>
                   )}
                   {cell.tool_id === 'data.import_file' && (
                     <button
